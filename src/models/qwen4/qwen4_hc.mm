@@ -138,7 +138,7 @@ id<MTLComputePipelineState> hc_tfc_pipeline(
     uint32_t imm_mask) {
     return (id<MTLComputePipelineState>)mi::MetalContext::pipeline_fc_cached(
         dev, "tfc_hc_ple", lib, name, u32_consts, bool_consts,
-        mi::PipelineHints::immutable_buffers(imm_mask, /*tg_mult32=*/true));
+        mi::PipelineHints::immutable_buffers(imm_mask, /*tg_mult32=*/true, /*max_tg=*/1024));
 }
 
 int64_t numel(const mi::TensorView& t) { return t.numel(); }
@@ -351,8 +351,14 @@ void HyperConn::init(id<MTLDevice> dev, const Dims& d) {
         for (int r = 0; r < HC_COUNT; ++r) {
             if (I.pso[al][r] == nil) continue;
             const HcGrid g = hc_grid(r, I.shape, I.tune, 1);
-            if ([I.pso[al][r] maxTotalThreadsPerThreadgroup] < g.threads)
+            const NSUInteger max_tg = [I.pso[al][r] maxTotalThreadsPerThreadgroup];
+            if (max_tg < g.threads) {
+                // Print the failing pipeline name for debugging
+                NSString* label = [I.pso[al][r] label];
+                std::fprintf(stderr, "[mometal] HyperConn::init: pipeline %s (al=%d, role=%d) max_tg=%lu < needed=%u\n",
+                             [label UTF8String] ? [label UTF8String] : "(null)", al, r, (unsigned long)max_tg, g.threads);
                 throw std::runtime_error("HyperConn::init: pipeline allows fewer threads per threadgroup than its dispatch");
+            }
         }
     const size_t rows = std::max<uint32_t>(d.max_rows, 1u);
     const MTLResourceOptions opt = MTLResourceStorageModePrivate;
